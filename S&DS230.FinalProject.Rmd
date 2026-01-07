@@ -1,0 +1,373 @@
+---
+title: "S&DS230 FinalProject"
+output:
+  pdf_document: default
+  html_document:
+    df_print: paged
+  word_document: default
+date: "2024-05-01"
+---
+
+## Group: Saucy Sisters
+
+Background: For our project, we have chosen to analyze a dataset that includes variables related to life expectancy and various health indicators. We are intrigued by the significant health disparities observed globally. These disparities often correlate with factors such as economic status, healthcare access, and general lifestyle habits. Therefore, we aim to explore the relationships between life expectancy and factors such as alcohol consumption, vaccination rates, and economic indicators across different countries and continents. This analysis will not only help us understand the broader health patterns but could also shed light on the impacts of public health policies and economic development on population health. We will also examine the influence of individual behaviors and public health infrastructure, aiming to provide insights into how health outcomes can be improved globally.
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(dplyr)
+library(car)
+library(corrplot)
+source("http://www.reuningscherer.net/s&ds230/Rfuncs/regJDRS.txt")
+```
+
+```{r, echo=FALSE}
+#load the CSV file and check first 6 rows, variable names, and variable types
+data <- read.csv("Life Expectancy Data.csv")
+names(data)
+str(data)
+```
+Dimensions before cleaning:
+```{r, echo=FALSE}
+dim(data)
+
+#remove the rows with missing values
+data <- na.omit(data)
+
+#check if there are years without much data
+table(data$Year)
+
+#remove the year 2015, as there are only 2 observations for this year
+data <- data[data$Year != 2015,]
+
+#add a continent column to the data
+continents <- read.csv("Countries by continents.csv")
+
+#add a column to data with the corresponding continent for each country
+data$Continent <- continents$Continent[match(data$Country, continents$Country)]
+
+#reorder so continent is next to country
+data <- data[, c(1, 23, 2:22)]
+```
+Dimensions after cleaning:
+```{r, echo=FALSE}
+dim(data)
+```
+
+Essentially, for our data cleaning, we first removed any rows with missing values. We then checked if there were any years with very little data, and we found that there were only two observations for the year 2015, so we removed this year from our dataset in case we wanted to perform analysis by year, and in case there are variations in quality of the data collected in each year. We then added a column to our data that included the continent for each country to add a categorical variable that is more descriptive than just country name, and we did this by reading in another CSV file containing this data. Finally, we reordered the data so that the continent column was next to the country column for easier reference.
+
+Final included variables list:
+
+-Country: the country that the data is from (categorical)
+
+-Continent: the continent that the country is in (categorical)
+
+-Year: the year the data was collected (categorical)
+
+-Status: whether the country is developed or developing (categorical)
+
+-Life.Expectancy: the average life expectancy of the country in years (continuous)
+
+-Adult.Mortality: the adult (15 - 60 years) mortality rate of the country per 1000 population (continuous)
+
+-Infant.Deaths: the number of infant deaths per 1000 population (continuous)
+
+-Alcohol: the average alcohol consumption per capita in liters (continuous)
+
+-Percentage.Expenditure: the percentage of the GDP per capita spent on healthcare (continuous)
+
+-Hepatitis.B: the percentage of one year olds vaccinated against hepatitis B (continuous)
+
+-Measles: the number of reported measles cases per 1000 population (continuous)
+
+-BMI: the average body mass index of the country (continuous)
+
+-Under.Five.Deaths: the number of deaths of children under five years old per 1000 population (continuous)
+
+-Polio: the percentage of one year olds vaccinated against polio (continuous)
+
+-Total.Expenditure: the percentage of the government expenditure spent on healthcare (continuous)
+
+-Diphtheria: the percentage of one year olds vaccinated against diphtheria (TDAP) (continuous)
+
+-HIV.AIDS: the number of deaths (age 0-4) per 1000 live births due to HIV/AIDS (continuous)
+
+-GDP: the gross domestic product of the country (continuous)
+
+
+```{r, echo=FALSE, fig.width = 6, fig.height = 4}
+par(cex = 0.6)
+#create a boxplot of life expectancy by development status
+boxplot(data$Life.expectancy ~ data$Status, data = data, main = "Life Expectancy by Development Status", 
+        xlab = "Development Status", ylab = "Life Expectancy (in years)", 
+        col = c("yellow", "skyblue"))
+means1 <- tapply(data$Life.expectancy, data$Status, mean)
+means1 <- round(means1, 2)
+points(1:2, means1, pch = 19, col = "red")
+text(1:2, means1, labels = means1, pos = 1, col = 'red')
+
+#create a boxplot of life expectancy by continent
+boxplot(data$Life.expectancy ~ data$Continent, data = data, main = "Life Expectancy by Continent", 
+        xlab = "Continent", ylab = "Life Expectancy (in years)",
+        col = c("grey", "orange", "yellow", "green", "blue", "purple"))
+means2 <- tapply(data$Life.expectancy, data$Continent, mean)
+means2 <- round(means2, 2)
+points(1:6, means2, pch = 19, col = "red")
+text(1:6, means2, labels = means2, pos = 1, col = 'red')
+```
+```{r, echo=FALSE}
+sd <- tapply(data$Life.expectancy, data$Status, sd)
+round(max(sd)/min(sd),2)
+```
+
+```{r, echo=FALSE}
+sd <- tapply(data$Life.expectancy, data$Continent, sd)
+round(max(sd)/min(sd),2)
+```
+
+We can see from the boxplots that it appears there is a difference in life expectancy both based on development status and continent. After checking ANOVA equal variance assumptions, we see that the ratio of the standard deviations is less than 2 for development status (1.96), so we can assume equal variance and perform the ANOVA test. For continent, the ratio of the standard deviations is greater than 2 (2.26), so we will perform a Kruskal-Wallis test later to determine if there is a significant difference in life expectancy by continent. First, however, lets keep visualizing data:
+
+```{r, echo=FALSE, fig.width = 6, fig.height = 4}
+#create a scatterplot of life expectancy by adult mortality rate
+plot(data$Adult.Mortality, data$Life.expectancy, 
+     main = "Life Expectancy vs. Adult Mortality Rate", 
+     xlab = "Adult Mortality Rate (per 1000 population)", 
+     ylab = "Life Expectancy (years)", 
+     pch = 19, col = "lightblue")
+abline(lm(data$Life.expectancy ~ data$Adult.Mortality, data = data), 
+       col = "red", lwd = 3)
+mtext(paste("Correlation = ", round(cor(data$Life.expectancy, data$Adult.Mortality), 2)), line = 0.5, cex = 0.8)
+
+#create a scatterplot of percent expenditure by alcohol consumption
+plot(data$Alcohol, data$Life.expectancy,
+     main = "Life Expectancy vs. Alcohol Consumption", 
+     ylab = "Life Expectancy", xlab = "Alcohol Consumption (liters per capita)", 
+     col = "forestgreen")
+abline(lm(data$Life.expectancy ~ data$Alcohol, data = data), 
+       col = "red", lwd = 3)
+mtext(paste("Correlation = ", round(cor(data$Alcohol, data$Life.expectancy), 2)), line = 0.5, cex = 0.8)
+```
+
+These scatterplots give us an idea of how the predictors are able to predict the outcome variable, life expectancy. We can see that adult mortality rate has a negative relationship with life expectancy, while alcohol consumption has a positive relationship with life expectancy. This gives us some insight into how the different variables will have different coefficients in a linear regression model, but also intuitively some of the variables do not make sense. For example, it does not make sense that as alcohol consumption increases, life expectancy would also increase, so likely there are confounding variables here. We will look at a corrplot to tell us some of the interactions between variables and life expectancy.
+
+```{r, echo=FALSE}
+#create a corrplot of all of the numeric variables
+data2 <- data[, sapply(data, is.numeric)]
+sigcorr <- cor.mtest(data2, conf.level = .95)
+corrplot.mixed(cor(data2, use = "pairwise.complete.obs"), lower.col = "black", 
+               upper = "ellipse", tl.col = "black", number.cex = .7, tl.pos = "lt", 
+               tl.cex = .7, p.mat = sigcorr$p, sig.level = .05)
+```
+
+
+After doing the correlation test, we can see the correlations between the variables and the response, which is life expectancy. Lets remove some data that is not highly correlated with Life Expectancy. We ended up removing country, since it is too specific, year since it is not very correlated with life expectancy (in this timeframe), population since it did not have much of a relationship, thinness beetween 1 and 19 years old since it was colinear with thinness between 5 and 9 years old, total expenditure since it was not relevant to life expectancy, percentage expenditure since it was colinear with GDP, under five deaths since it was colinear with infant deaths, measles since it was not relevant to life expectancy, and infant deaths since it was not relevant to life expectancy. The new corrplot shows the remaining variables in an easier-to-decipher way.
+
+```{r, echo=FALSE}
+#remove Country -- it is no longer an important variable
+data2 <- data[, !names(data) %in% c("Country")]
+#remove Year -- it is no longer an important variable
+data2 <- data2[, !names(data2) %in% c("Year")]
+#remove Population -- it is not relevant to life expectancy
+data2 <- data2[, !names(data2) %in% c("Population")]
+#remove thinness 1-19 years -- it is colinear with thinness 5-9 years
+data2 <- data2[, !names(data2) %in% c("thinness..1.19.years")]
+#remove total expenditure -- it is not relevant to life expectancy
+data2 <- data2[, !names(data2) %in% c("Total.expenditure")]
+#remove percentage expenditure -- it is colinear with GDP
+data2 <- data2[, !names(data2) %in% c("percentage.expenditure")]
+#remove under five deaths -- it is colinear with infant deaths
+data2 <- data2[, !names(data2) %in% c("under.five.deaths")]
+#remove measles -- it is not relevant to life expectancy
+data2 <- data2[, !names(data2) %in% c("Measles")]
+#remove infant deaths -- it is not relevant to life expectancy
+data2 <- data2[, !names(data2) %in% c("infant.deaths")]
+```
+
+```{r, echo=FALSE}
+data3 <- data2[, sapply(data2, is.numeric)]
+sigcorr <- cor.mtest(data3, conf.level = .95)
+corrplot.mixed(cor(data3, use = "pairwise.complete.obs"), lower.col = "black", 
+               upper = "ellipse", tl.col = "black", number.cex = .7, tl.pos = "lt", 
+               tl.cex = .7, p.mat = sigcorr$p, sig.level = .05)
+sigcorr$p
+```
+
+```{r, echo=FALSE, fig.width = 6, fig.height = 4}
+qqPlot(data$Life.expectancy, main = "QQ Plot of Life Expectancy")
+
+#create a histogram that displays the distribution of life expectancy
+hist(data$Life.expectancy, main = "Histogram of Life Expectancy", xlab = "Life Expectancy (years)", col = "lawngreen")
+```
+
+Finally, we created a normal qualtile plot and a histogram for life expectancy to check normality of the response variable -- this is one of the assumptions for linear regression (normality of the data about a given predicted value), so we wanted to check to see if the data was normal to begin with. We see from the normal quantile plot that the data is not quite normal, with heavy tails and left skew. This likely will require a transformation later on. The histogram shows that the data is not quite normal, but it is not too far off, so we can still use linear regression as a model for this data. It follows the distribution we expected from the normal quantile plot, with left skew and heavy tails.
+
+Now we will perform an ANOVA test for status and a Kruskal-Wallis test for continent to determine if there is a significant difference in life expectancy based on these variables.
+
+```{r, echo=FALSE}
+#perform an ANOVA test to determine if there is a significant difference in life expectancy
+aov1 <- aov(data2$Life.expectancy ~ data2$Status, data = data2)
+summary(aov1)
+library(plotrix)
+par(cex = 0.8)
+m1 <- lm(data2$Life.expectancy ~ data2$Status - 1)
+summary(m1)
+CIs <- confint(m1)
+round(CIs, 2)
+coefs <- coef(m1)
+plotCI(coefs,
+       1:2,
+       ui = CIs[,2],
+       li = CIs[,1],
+       axes = FALSE,
+       err = 'x',
+       ylab = 'Development Status',
+       xlab = 'Mean Life Expectancy in Years (95% CI)',
+       main = 'Mean Life Expectancy and Confidence Interval by Development Status',
+       lwd = 2, col = 'blue')
+axis(side = 1)
+axis(side = 2, at = 1:2,
+     label = c('Developed', 'Developing'))
+par(cex = 0.5)
+TukeyHSD(aov1)
+plot(TukeyHSD(aov1), las = 3)
+```
+
+Kruskal-Wallis Test:
+
+```{r, echo=FALSE}
+kruskal.test(data$Life.expectancy ~ data$Continent, data = data)
+```
+
+Since zero is not included in the Tukey Confidence Interval, we can be 95% confident that there is a significant difference in life expectancy based on status. The ANOVA test also shows that there is a significant difference in life expectancy based on development status, with a p-value of <2.2e-16. The Tukey HSD test shows that there is a significant difference in life expectancy between developed and developing countries, with a difference in means of 9.6 years. The Kruskal-Wallis test shows that there is a significant difference in life expectancy based on continent, with a p-value of <2.2e-16.
+
+```{r, echo=FALSE}
+myResPlots2(aov1)
+```
+
+Checking the anova test using residual plots, we can see that the residuals are not very normally distributed, indicating lack of model fit. We have significant heteroskedasticity, since the residual plot shows residuals with an absolute value greater than 2 for low fitted values, and smaller variance for high fitted values (developing vs. developed). Additionally, from the normal quantile plot, we can see that we still have left skew with heavy tails for the residuals.
+
+```{r, echo=FALSE}
+t_test_life_expectancy <- t.test(Life.expectancy ~ Status, data = data, alternative = "two.sided", var.equal = TRUE)
+print(t_test_life_expectancy)
+myPermTest <- function(x, y, n_samp = 10000, plotit = TRUE) {
+  # Calculate the observed difference in means
+  obs_diff <- mean(x) - mean(y)
+
+  # Store permutation results
+  perm_diffs <- replicate(n_samp, {
+    # Shuffle the combined data
+    shuffled_data <- sample(c(x, y))
+    
+    # Split data into new groups
+    new_x <- shuffled_data[1:length(x)]
+    new_y <- shuffled_data[(length(x)+1):length(shuffled_data)]
+    
+    # Calculate difference in means for the shuffled groups
+    mean(new_x) - mean(new_y)
+  })
+  
+  # Calculate p-value
+  p_value <- mean(abs(perm_diffs) >= abs(obs_diff))
+  
+  if (plotit) {
+    # Histogram of permuted differences
+    hist(perm_diffs, col = "green", main = "Histogram of Permuted Differences",
+         xlab = "Differences", breaks = 50, xlim = range(c(perm_diffs, obs_diff)))
+    
+    # Add observed difference to the histogram
+    abline(v = obs_diff, col = "red", lwd = 3)
+    mtext("Observed Difference", side = 1, line = 3, at = obs_diff, cex = 0.8, col = "red")
+    
+    # Annotate with p-value
+    mtext(paste("P-value =", round(p_value, 4)), side = 1, line = 4, cex = 1.2)
+  }
+  
+  # Return the p-value
+  return(round(p_value, 5))
+}
+
+developed <- data$Life.expectancy[data$Status == "Developed"]
+developing <- data$Life.expectancy[data$Status == "Developing"]
+
+# Perform the permutation test
+myPermTest(developed, developing)
+
+```
+We ran a t.test. to determine the significance of the difference in means between developed and developing countries. The p-value is less than 2.2e-16, which indicates that there is a significant difference in life expectancy between developed and developing countries. We also ran a permutation test to determine the significance of the difference in means between developed and developing countries. The p-value is less than 2.2e-16 (essentially zero), which indicates that there is a significant difference in life expectancy between developed and developing countries. This is consistent with the results of the ANOVA test and Tukey HSD test. We can see on the histogram from the permutation test that the observed difference in means is far from the distribution of permuted differences, which further supports the conclusion that there is a significant difference in life expectancy between developed and developing countries.
+
+Finally, before doing the multiple regression, we wanted to finally confirm using the bootstrap confidence interval the difference in mean life expectancy between developed and developing countries. We did a bootstrap confidence interval test for the mean life expectancy in developed and developing countries to find a 95% confidence interval for each.
+
+```{r, echo=FALSE}
+N <- 10000
+diffReturn <- rep(NA, N)
+
+for(i in 1:N) {
+  sA <- sample(data$Life.expectancy[data$Status == 'Developed'], replace = TRUE)
+  sB <- sample(data$Life.expectancy[data$Status == 'Developing'], replace = TRUE)
+  diffReturn[i] <- mean(sA) - mean(sB)
+}
+boot_ci <- quantile(diffReturn, c(.025, .975))
+test1 <- t.test(data$Life.expectancy ~ data$Status)$conf.int
+hist(diffReturn, col = "blue", main = "Bootstrapped Sample Means Diff in Life Expectancy", xlab = "Sample Difference", breaks = 50)
+abline(v = boot_ci, lwd = 3, col = "red")
+abline(v = test1, lwd = 3, col = "green", lty = 2)
+legend("topleft", c("Original CI","Boot CI"), lwd = 3, col = c("green","red"), lty = c(2,1))
+```
+There is a significant difference in life expectancy between developed and developing countries. The 95% confidence interval for the the difference in mean life expectancy in developed countries both from the bootstrap sample and from the previous t test do not include zero. Additionally, we see that the t test confidence interval and the bootstrapped confidence interval are very similar, with the bootstrapped confidence interval being slightly wider as expected due to the increased potential for variation.
+
+Running a multiple linear regression on this dataset can provide us with a lot of information regarding the interaction between the predictor variables and outcome variables. The linear multiple regression will help us solve the problem of over-fitting by determining which predictor variables are statistically significant and necessary for out model, and which ones are not. We want to ensure that the variation in our data is somewhat explained through the predictor variables, but we do not want to use the multiple linear regression to add a bunch of variables that prevent us from using the model as a a regression equation for other samples. After including all the predictors, which we assume could dictate our life expectancy, we ran a linear model to see which of them were statistically significant; the predictor with the highest p-value was removed until we got to a point where we only had statistically significant p-values at 0.05 or a borderline variable. Based on this, we found that adult mortality, infant deaths, percentage expenditure, BMI, under five deaths, diphtheria, HIV and AIDS, thinness 5 9 years, income composition of resources, and schooling were statistically significant when predicting life expectancy. Our R-squared is 0.834, which is very high for this model and displays that ~83.4% of the variation in our data can be explained by the predictor variables. In terms of direction, we see that adult mortality, under five deaths, HIV and AIDS, and thinness.5.9.years all have a negative coefficient, which means that with a unit increase in any of them, the life expectancy decreases. With the remaining variables that have a positive coefficient, a unit increase will lead to an increase in life expectancy.
+
+```{r, echo=FALSE, fig.width = 6, fig.height = 4}
+names(data)
+#Create a dataset that includes those variables that are important for the multiple linear regression
+data2 <- cbind(data$Life.expectancy, data[, c("Adult.Mortality","infant.deaths","Alcohol","percentage.expenditure","Hepatitis.B","Measles","BMI","under.five.deaths","Polio","Total.expenditure","Diphtheria","HIV.AIDS", "GDP", "Population", "thinness..1.19.years", "thinness.5.9.years", "Income.composition.of.resources", "Schooling")])
+#add a column at the beginning for our outcome variables, which in this case is life expectancy
+colnames(data2)[1] <- "Life.expectancy"
+names(data2)
+#create a linear model including all the variables which we care about and check if they are statistically significant and remove them until all the predicotrs are statistically significant
+lm1 <- lm(Life.expectancy ~ Adult.Mortality + infant.deaths + Alcohol + percentage.expenditure + Hepatitis.B + Measles + BMI + under.five.deaths + Polio + Total.expenditure + Diphtheria + HIV.AIDS + GDP + Population + thinness..1.19.years + thinness.5.9.years + Income.composition.of.resources + Schooling, data = data2)
+#summary(lm1)
+#remove thinness..1.19.year
+lm2 <- lm(Life.expectancy ~ Adult.Mortality + infant.deaths + Alcohol + percentage.expenditure + Hepatitis.B + Measles + BMI + under.five.deaths + Polio + Total.expenditure + Diphtheria + HIV.AIDS + GDP + Population + thinness.5.9.years + Income.composition.of.resources + Schooling, data = data2)
+#summary(lm2)
+#remove population
+lm3 <- lm(Life.expectancy ~ Adult.Mortality + infant.deaths + Alcohol + percentage.expenditure + Hepatitis.B + Measles + BMI + under.five.deaths + Polio + Total.expenditure + Diphtheria + HIV.AIDS + GDP + thinness.5.9.years + Income.composition.of.resources + Schooling, data = data2)
+#summary(lm3)
+#remove gdp
+lm4 <- lm(Life.expectancy ~ Adult.Mortality + infant.deaths + Alcohol + percentage.expenditure + Hepatitis.B + Measles + BMI + under.five.deaths + Polio + Total.expenditure + Diphtheria + HIV.AIDS + thinness.5.9.years + Income.composition.of.resources + Schooling, data = data2)
+#summary(lm4)
+#remove measles
+lm5 <- lm(Life.expectancy ~ Adult.Mortality + infant.deaths + Alcohol + percentage.expenditure + Hepatitis.B + BMI + under.five.deaths + Polio + Total.expenditure + Diphtheria + HIV.AIDS + thinness.5.9.years + Income.composition.of.resources + Schooling, data = data2)
+#summary(lm5)
+#remove hepatitis.b
+lm6 <- lm(Life.expectancy ~ Adult.Mortality + infant.deaths + Alcohol + percentage.expenditure + BMI + under.five.deaths + Polio + Total.expenditure + Diphtheria + HIV.AIDS + thinness.5.9.years + Income.composition.of.resources + Schooling, data = data2)
+#summary(lm6)
+#remove polio
+lm7 <- lm(Life.expectancy ~ Adult.Mortality + infant.deaths + Alcohol + percentage.expenditure + BMI + under.five.deaths + Total.expenditure + Diphtheria + HIV.AIDS + thinness.5.9.years + Income.composition.of.resources + Schooling, data = data2)
+#summary(lm7)
+#remove alcohol
+lm8 <- lm(Life.expectancy ~ Adult.Mortality + infant.deaths + percentage.expenditure + BMI + under.five.deaths + Total.expenditure + Diphtheria + HIV.AIDS + thinness.5.9.years + Income.composition.of.resources + Schooling, data = data2)
+#summary(lm8)
+#remove total.expenditure
+lm9 <- lm(Life.expectancy ~ Adult.Mortality + infant.deaths + percentage.expenditure + BMI + under.five.deaths + Diphtheria + HIV.AIDS + thinness.5.9.years + Income.composition.of.resources + Schooling, data = data2)
+summary(lm9)
+
+myResPlots2(lm9, "Model for Life Expectancy")
+```
+
+After generating the normal quantile plot and plot of fits vs. residuals, we can see that the residuals seem approximately normally distributed (with some deviation at extreme values due to limited data) and there is no sign of heteroskedasticity. Although we do see one possible outlier in the fits vs. residuals plot. According to the normal quantile plot, the data seems to be fairly linear, which supports the fact that our data is mostly linear. We can do a boxCox transformation that yields a value of 1.3, which when added as an exponent for our life expectancy variable does not change our data very much.
+
+```{r, echo=FALSE}
+par(cex = 0.6)
+trans1 <- boxCox(lm9)
+trans1$x[which.max(trans1$y)]
+
+lm10 <- lm(Life.expectancy^1.313 ~ Adult.Mortality + infant.deaths + percentage.expenditure + BMI + under.five.deaths + Diphtheria + HIV.AIDS + thinness.5.9.years + Income.composition.of.resources + Schooling, data = data2)
+summary(lm10)
+
+myResPlots2(lm10, "Model for Life Expectancy Given BoxCox Transformation of 1.3")
+```
+After the transformation, we have a multiple R-squared of 0.8303, which is slightly reduced from before the transformation. This means that likely the transformation isn't necessary, and we can assume our original model is very predictive despite the few outliers because we have a lot of data and all of the predictors are significant. We still see the same issues with normality towards the extreme values of life expectancy, but this is again to be expected.
+
+Conclusion: In conclusion, we have found that there is a significant difference in life expectancy based on development status and continent through ANOVA and Kruskal-Wallis tests. We confirmed this difference between life expectancies by development status through various tests such as a permutation test, bootstrap confidence intervals, and a t-test. Finally, we created a multiple regression model both pre and post transformation that fairly accurately predicts life expectancy based on various health indicators. We found that adult mortality, infant deaths, percentage expenditure, BMI, under five deaths, diphtheria, HIV and AIDS, thinness 5-9 years, income composition of resources, and schooling were statistically significant when predicting life expectancy. These tests allowed us to confirm with the data that life expectancy varies significantly on average between developed and devloping countries, meaning we should dedicate more resources and humanitarian aid to developing countries to improve health outcomes and life expectancy. We also know which factors contribute to this from the multiple regression model, so we know we should focus on vaccination, education, providing healthy food, affordable healthcare, and reducing infant mortality to improve life expectancy in developing countries.
+
+
